@@ -107,6 +107,7 @@ window.Aud = (function () {
   var bus = {};
   var buffers = {};
   var asked = {};
+  var failures = {};
   var lastAt = {};
   var rr = {};
   var beds = {};
@@ -194,18 +195,37 @@ window.Aud = (function () {
      LOADING. Nothing here runs until sound is switched on.
      ---------------------------------------------------------------------- */
   function fetchOne(name) {
-    if (buffers[name] || asked[name] || !FILES[name] || !ctx) return;
+    if (!on || buffers[name] || asked[name] || failures[name] >= 2 || !FILES[name] || !ctx) return;
     asked[name] = true;
+    function failed() {
+      delete asked[name];
+      failures[name] = (failures[name] || 0) + 1;
+      if (failures[name] < 2) {
+        setTimeout(function () { fetchOne(name); }, 500);
+      } else {
+        delete waiting[name];
+        console.warn("Could not load sound sample:", name);
+      }
+    }
     var req = new XMLHttpRequest();
-    req.open("GET", base + FILES[name], true);
-    req.responseType = "arraybuffer";
-    req.onload = function () {
-      if (req.status >= 400) return;
-      ctx.decodeAudioData(req.response,
-        function (b) { buffers[name] = b; pending(name); },
-        function () {});
-    };
-    try { req.send(); } catch (e) {}
+    try {
+      req.open("GET", base + FILES[name], true);
+      req.responseType = "arraybuffer";
+      req.timeout = 10000;
+      req.onerror = req.ontimeout = req.onabort = failed;
+      req.onload = function () {
+        if (req.status < 200 || req.status >= 300 || !req.response) { failed(); return; }
+        try {
+          ctx.decodeAudioData(req.response, function (b) {
+            delete asked[name];
+            delete failures[name];
+            buffers[name] = b;
+            pending(name);
+          }, failed);
+        } catch (err) { failed(); }
+      };
+      req.send();
+    } catch (err) { failed(); }
   }
 
   /* A bed asked for before its file arrived starts as soon as it does,
@@ -1031,6 +1051,7 @@ window.Aud = (function () {
     on = !!next;
     if (on) {
       if (!audio()) { on = false; return false; }
+      failures = {};
       if (ctx.state === "suspended") ctx.resume();
       warm();
       /* The room comes up with the sound, on every page, not only where a

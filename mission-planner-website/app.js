@@ -156,16 +156,16 @@ var DIFFS = [
 ];
 
 /* state */
+var EXAMPLE_PAPER = {
+  title:'Perovskite solar cells: an emerging photovoltaic technology',
+  q1:'Can a solution-processed perovskite reach the efficiency of silicon at a fraction of the manufacturing cost?',
+  q2:'A review, pulling together device architectures and reported efficiencies across about a decade of work.',
+  q3:'Efficiency climbed faster than any material before it. Stability did not follow. Moisture, heat and light all degrade it.',
+  q4:'Every efficiency number in here is measured on a fresh cell. I would want the same table with a column for efficiency after a thousand hours, because that is the number that decides whether any of this leaves the laboratory. I also noticed almost nothing on what the degradation products actually are, which feels like the more useful question.'
+};
 var S = {
   done:{}, diff:{}, hours:{}, sessions:[], days:[], letters:{},
-  papers:[
-    { title:'Perovskite solar cells: an emerging photovoltaic technology',
-      doi:'placeholder, replace with the real one',
-      q1:'Can a solution-processed perovskite reach the efficiency of silicon at a fraction of the manufacturing cost?',
-      q2:'A review, pulling together device architectures and reported efficiencies across about a decade of work.',
-      q3:'Efficiency climbed faster than any material before it. Stability did not follow. Moisture, heat and light all degrade it.',
-      q4:'Every efficiency number in here is measured on a fresh cell. I would want the same table with a column for efficiency after a thousand hours, because that is the number that decides whether any of this leaves the laboratory. I also noticed almost nothing on what the degradation products actually are, which feels like the more useful question.' }
-  ],
+  papers:[],
   writer:{}, predicts:{}
 };
 
@@ -249,7 +249,12 @@ function renderPhases(){
     ni.placeholder='What went in, what did not';
     var lb = el('button','btn-quiet','Log it'); lb.type='button';
     lb.addEventListener('click',function(){
-      var v=parseFloat(hi.value)||0;
+      if(hi.validity.badInput || hi.validity.rangeUnderflow){
+        hi.reportValidity();
+        return;
+      }
+      var v=hi.value==='' ? 0 : hi.valueAsNumber;
+      if(!Number.isFinite(v) || v<0) return;
       if(!v && !ni.value.trim()){ hi.focus(); return; }
       S.hours[p.n]=(S.hours[p.n]||0)+v;
       S.sessions.push({phase:p.n, date:dayKey(new Date()), hours:v, note:ni.value.trim()});
@@ -436,16 +441,27 @@ function fitView(host, ren, cam, fallbackW, fallbackH){
   return apply;
 }
 
+function modelRenderer(host){
+  if(window.THREE){
+    try { return new THREE.WebGLRenderer({antialias:true,alpha:true}); }
+    catch(err){ console.warn('Could not start the 3D renderer.',err); }
+  }
+  host.hidden=true;
+  var message=el('p','fallback','The 3D model is unavailable. The written explanation and readouts are still on this page.');
+  message.setAttribute('role','status');
+  host.insertAdjacentElement('afterend',message);
+  return null;
+}
+
 function initCrystal(){
-  if(!window.THREE) return;
   var host=$('#crystal-canvas'); if(!host) return;
+  CR.ren=modelRenderer(host); if(!CR.ren) return;
   var w=host.clientWidth||600, h=host.clientHeight||390;
 
   CR.scene=new THREE.Scene();
   CR.cam=new THREE.PerspectiveCamera(42,w/h,0.1,1000);
   CR.cam.position.set(9,7,11);
   CR.cam.lookAt(0,0,0);
-  CR.ren=new THREE.WebGLRenderer({antialias:true,alpha:true});
   host.appendChild(CR.ren.domElement);
   fitView(host, CR.ren, CR.cam, 600, 390);
 
@@ -775,10 +791,12 @@ function renderBaf(){
 /* ---------------- papers ---------------- */
 function renderPapers(){
   var wrap=$('#papers-list'); wrap.innerHTML='';
-  S.papers.forEach(function(p){
+  [EXAMPLE_PAPER].concat(S.papers).forEach(function(p){
     var d=el('div','paper');
     d.appendChild(el('h3',null,p.title));
-    d.appendChild(el('p','paper-doi','DOI '+p.doi));
+    d.appendChild(el('p','paper-doi',p===EXAMPLE_PAPER
+      ? 'Example reading note · citation not verified'
+      : 'DOI '+p.doi));
     [['What question were they asking',p.q1,false],
      ['What did they do',p.q2,false],
      ['What did they find',p.q3,false],
@@ -1466,13 +1484,16 @@ if($('#bragg-theta')){ $('#bragg-theta').addEventListener('input',drawBragg); $(
 /* ---------------- unit cell ---------------- */
 var UC={};
 function initCell(){
-  if(!window.THREE) return;
   var host=$('#cell-canvas'); if(!host) return;
+  UC.ren=modelRenderer(host);
+  if(!UC.ren){
+    $$('[data-cell]').forEach(function(b){ b.disabled=true; });
+    return;
+  }
   var w=host.clientWidth||440,h=host.clientHeight||260;
   UC.scene=new THREE.Scene();
   UC.cam=new THREE.PerspectiveCamera(40,w/h,0.1,100);
   UC.cam.position.set(3.4,2.7,3.9); UC.cam.lookAt(0,0,0);
-  UC.ren=new THREE.WebGLRenderer({antialias:true,alpha:true});
   host.appendChild(UC.ren.domElement);
   fitView(host, UC.ren, UC.cam, 440, 260);
   UC.scene.add(new THREE.AmbientLight(0xffffff,0.8));
@@ -1548,16 +1569,55 @@ $('#d-export').addEventListener('click',function(){
   download('my-progress.json',JSON.stringify(S,null,2));
   $('#d-msg').textContent='Downloaded. Keep it somewhere you will find it again.';
 });
+function loadProgress(source){
+  function record(x){ return x!==null && typeof x==='object' && !Array.isArray(x); }
+  function fields(x, valid){
+    return record(x) && Object.keys(x).every(function(k){ return valid(x[k]); });
+  }
+  function list(x, valid){ return Array.isArray(x) && x.every(valid); }
+  function words(x){ return typeof x==='string'; }
+  function date(x){ return words(x) && /^\d{4}-\d{2}-\d{2}$/.test(x) && Number.isFinite(Date.parse(x)); }
+  function paper(x){
+    return record(x) && ['title','doi','q1','q2','q3','q4'].every(function(k){ return words(x[k]); });
+  }
+  var o=JSON.parse(source);
+  if(!record(o) ||
+    !fields(o.done,function(x){ return typeof x==='boolean'; }) ||
+    !fields(o.diff,function(x){ return x===null || Number.isInteger(x) && x>=0 && x<DIFFS.length; }) ||
+    !fields(o.hours,Number.isFinite) ||
+    !fields(o.writer,words) || !fields(o.predicts,words) ||
+    !fields(o.letters,function(x){ return record(x) && words(x.text) && date(x.date); }) ||
+    !list(o.days,date) || !list(o.papers,paper) ||
+    !list(o.sessions,function(x){
+      return record(x) && Number.isInteger(x.phase) && date(x.date) && Number.isFinite(x.hours) && words(x.note);
+    })){
+    throw new Error('Invalid progress file');
+  }
+  return {
+    done:o.done, diff:o.diff, hours:o.hours, writer:o.writer, predicts:o.predicts,
+    letters:o.letters, days:o.days, sessions:o.sessions,
+    papers:o.papers.filter(function(p){
+      return p.title!==EXAMPLE_PAPER.title || p.doi!=='placeholder, replace with the real one';
+    })
+  };
+}
+function renderProgress(){
+  renderPhases(); renderPapers(); renderWriter(); refresh();
+}
 $('#d-import').addEventListener('change',function(e){
   var f=e.target.files[0]; if(!f) return;
   var r=new FileReader();
   r.onload=function(){
+    var previous=S;
     try{
-      var o=JSON.parse(r.result);
-      ['done','diff','hours','papers','writer','predicts','days','sessions','letters'].forEach(function(k){ if(o[k]) S[k]=o[k]; });
-      renderPhases(); renderPapers(); renderWriter(); refresh();
+      S=loadProgress(r.result);
+      renderProgress();
       $('#d-msg').textContent='Loaded. Picking up where you left off.';
     }catch(err){
+      if(S!==previous){
+        S=previous;
+        renderProgress();
+      }
       $('#d-msg').textContent='That file would not open. It needs to be one this page made. Nothing has changed.';
     }
   };
@@ -1641,11 +1701,13 @@ function writeUrl(){
   if(urlHold) return;                       /* dragging fires a lot */
   urlHold=setTimeout(function(){
     urlHold=null;
-    var p=new URLSearchParams();
+    var p=new URLSearchParams(location.search);
     URL_KEYS.forEach(function(o){
       var el0=$('#'+o.id);
       if(el0 && el0.value!==o.def) p.set(o.k, el0.value);
+      else p.delete(o.k);
     });
+    ['sq','cell','d'].forEach(function(k){ p.delete(k); });
     if(sqTandem) p.set('sq', $('#sq-gap').value+','+$('#sq-gap2').value);
     else if($('#sq-gap') && $('#sq-gap').value!=='134') p.set('sq', $('#sq-gap').value);
     var cell=$('[data-cell][aria-pressed="true"]');
@@ -1655,41 +1717,42 @@ function writeUrl(){
     history.replaceState(null,'', q ? '?'+q+location.hash : location.pathname+location.hash);
   },250);
 }
+function validRange(input, value){
+  if(!input || value===null || value.trim()==='') return false;
+  var n=Number(value), min=Number(input.min), step=Number(input.step);
+  return Number.isFinite(n) && n>=min && n<=Number(input.max) &&
+    Number.isInteger((n-min)/step);
+}
+function openLinkedViz(control){
+  var viz=control.closest('.viz');
+  if(viz) $$('.viz-body[hidden], .annotation[hidden]',viz).forEach(function(body){ body.hidden=false; });
+}
 function readUrl(){
   var p=new URLSearchParams(location.search);
   if(p.has('d')) setDepth(p.get('d'), true);
   URL_KEYS.forEach(function(o){
-    if(!p.has(o.k)) return;
-    var el0=$('#'+o.id); if(!el0) return;
-    el0.value=p.get(o.k);
+    var el0=$('#'+o.id), value=p.get(o.k);
+    if(!validRange(el0,value)) return;
+    openLinkedViz(el0);
+    el0.value=String(Number(value));
     el0.dispatchEvent(new Event('input',{bubbles:true}));
   });
-  if(p.has('sq') && $('#sq-gap')){
-    var parts=String(p.get('sq')).split(',');
-    $('#sq-gap').value=parts[0];
-    if(parts.length>1 && $('#sq-add')){
-      $('#sq-gap2').value=parts[1];
-      $('#sq-add').click();                 /* switches the pair on */
-      $('#sq-gap').value=parts[0];          /* the toggle sets its own defaults */
-      $('#sq-gap2').value=parts[1];
+  if(p.has('sq')){
+    var parts=p.get('sq').split(','), gap=$('#sq-gap'), gap2=$('#sq-gap2'), add=$('#sq-add');
+    var tandem=parts.length===2 && add && validRange(gap2,parts[1]);
+    if(validRange(gap,parts[0]) && (parts.length===1 || tandem)){
+      openLinkedViz(gap);
+      if(tandem){
+        add.click();
+        gap2.value=String(Number(parts[1]));
+      }
+      gap.value=String(Number(parts[0]));
+      drawSQ();
     }
-    drawSQ();
   }
-  if(p.has('cell')){
-    var b=$('[data-cell="'+p.get('cell')+'"]');
-    if(b) b.click();
-  }
-  /* A shared link is a link to a configuration somebody wants seen, so the
-     visualisation it points at is opened rather than left behind a
-     prediction they never made. */
-  if(p.toString()){
-    $$('.viz-body[hidden]').forEach(function(b){ b.hidden=false; });
-    $$('.annotation[hidden]').forEach(function(a){ a.hidden=false; });
-  }
+  var cell=p.get('cell');
+  if(['sc','bcc','fcc'].indexOf(cell)!==-1) setCell(cell);
 }
-$$('input[type=range]').forEach(function(i){ i.addEventListener('input', writeUrl); });
-$$('[data-cell]').forEach(function(b){ b.addEventListener('click', writeUrl); });
-if($('#sq-add')) $('#sq-add').addEventListener('click', writeUrl);
 
 /* ---------------- go ---------------- */
 /* This page sits in a subfolder, so the shared sound engine is told where
@@ -1711,10 +1774,7 @@ if(window.Snd && Snd.basePath) Snd.basePath('../');
 })();
 
 renderStatus();
-renderPhases();
-renderPapers();
-renderWriter();
-refresh();
+renderProgress();
 initCrystal();
 initCell();
 buildDepth();
@@ -1730,6 +1790,9 @@ if($('#bud-canvas')) drawBudget();
 if($('#sq-canvas'))  drawSQ();
 if($('#bragg-canvas')) drawBragg();
 
-readUrl();          /* last, so every control it touches already exists */
+readUrl();
+$$('input[type=range]').forEach(function(i){ i.addEventListener('input', writeUrl); });
+$$('[data-cell]').forEach(function(b){ b.addEventListener('click', writeUrl); });
+if($('#sq-add')) $('#sq-add').addEventListener('click', writeUrl);
 
 })();

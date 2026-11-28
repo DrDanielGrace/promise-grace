@@ -1722,10 +1722,15 @@
     <p>I keep notes on the papers I am reading and the things I am still working out. If you want
     them, leave your email. I will not send anything else.</p>
 
-    <form class="signup" data-signup novalidate>
+    <p data-signup-fallback><a href="mailto:promisetosingrace@gmail.com?subject=Notes%20please">Request the notes by email</a>.</p>
+
+    <form class="signup" data-signup method="post" novalidate hidden>
+      <p id="signup-privacy">This form sends your email address to FormSubmit so it can forward your
+        request to me. Read <a href="https://formsubmit.co/privacy.pdf">FormSubmit’s privacy policy</a>
+        or <a href="mailto:promisetosingrace@gmail.com?subject=Notes%20please">email me directly</a>.</p>
       <label class="mono" for="email">YOUR EMAIL</label>
       <div class="signup-row">
-        <input type="email" id="email" name="email" autocomplete="email"
+        <input type="email" id="email" name="email" autocomplete="email" aria-describedby="signup-privacy"
           placeholder="you@university.edu" required>
         <button type="submit">Send them to me</button>
       </div>
@@ -1740,10 +1745,6 @@
       </div>
 
       <p class="signup-msg" data-out="msg" role="status" aria-live="polite"></p>
-      <noscript>
-        <p class="signup-msg">This opens your mail app with a short message already written. Send
-        it and I will add you.</p>
-      </noscript>
     </form>
   </div>
 </article>

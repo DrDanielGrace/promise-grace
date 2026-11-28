@@ -296,6 +296,8 @@
     var form = $("[data-signup]");
     if (!form) return;
     var input = $("#email", form);
+    if (!input || !window.fetch) return;
+    var fallback = $("[data-signup-fallback]");
     var honey = $("input[name='_honey']", form);
     var button = $("button[type='submit']", form);
     var out = $("[data-out='msg']", form);
@@ -333,8 +335,6 @@
         return;
       }
 
-      if (!window.fetch) { mailtoFallback(value); return; }
-
       sending = true;
       if (button) button.disabled = true;
       say("One moment.");
@@ -348,7 +348,6 @@
         body: JSON.stringify({
           email: value,
           _subject: "Notes signup from the site",
-          _captcha: "false",
           _template: "table",
           _honey: honey ? honey.value : ""
         })
@@ -371,6 +370,8 @@
           if (button) button.disabled = false;
         });
     });
+    form.hidden = false;
+    if (fallback) fallback.hidden = true;
   });
 
 
