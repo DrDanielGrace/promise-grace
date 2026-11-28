@@ -209,7 +209,19 @@ Fonts under the SIL Open Font Licence.
 
 ---
 
+## Software
+
+Mission Control uses [Three.js r128](https://github.com/mrdoob/three.js/tree/r128)
+for its two 3D views. Copyright © 2010–2021 three.js authors, under the
+[MIT License](https://github.com/mrdoob/three.js/blob/r128/LICENSE).
+The runtime script is served by cdnjs.
+
+---
+
 ## Everything else
 
 The writing, the physics, the notebook scans, the simulations and the code
 are Promise Oluwatosin Grace's own work.
+
+No reuse license is declared for those original materials. The third-party
+licenses above apply only to the materials they cover.
