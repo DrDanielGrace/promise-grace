@@ -9,6 +9,8 @@ Run this after changing any page that carries one of the kinds below:
 
     python build-search.py
 
+Use `python build-search.py --check` to validate without rewriting.
+
 THE BUG THIS SCRIPT USED TO HAVE
 
 The notebook entry pattern was `<article class="entry" id="..."`, and entry
@@ -29,7 +31,17 @@ WHAT IS INDEXED
 The transcriptions were the original reason this exists: they are real
 handwriting, transcribed by hand, and nothing on the site surfaced them.
 """
-import io, json, re, os, sys
+import argparse
+from html.parser import HTMLParser
+import io
+import json
+from pathlib import Path
+import re
+from urllib.parse import parse_qs, unquote, urlsplit
+
+parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+parser.add_argument("--check", action="store_true", help="verify the committed index without rewriting it")
+args = parser.parse_args()
 
 def read(p):
     return io.open(p, encoding="utf-8").read()
@@ -141,10 +153,7 @@ for m in re.finditer(
 # ---- the Mission Control modules ----------------------------------------
 #      Seven of the seventeen instruments live on that page, and the prose
 #      around them was the largest unindexed body of writing on the site.
-try:
-    mc = read("mission-planner-website/index.html")
-except IOError:
-    mc = ""
+mc = read("mission-planner-website/index.html")
 for m in re.finditer(
         r'<article class="viz" id="(viz-[a-z]+)"[^>]*>(.*?)</article>', mc, re.S):
     vid, body = m.group(1), m.group(2)
@@ -188,14 +197,9 @@ PAGES = [
 for t, u, s in PAGES:
     rows.append({"k": "page", "t": t, "u": u, "s": s, "q": []})
 
-io.open("search-index.json", "w", encoding="utf-8", newline="").write(
-    json.dumps(rows, ensure_ascii=False, separators=(",", ":")))
-
 kinds = {}
 for r in rows:
     kinds[r["k"]] = kinds.get(r["k"], 0) + 1
-print("search-index.json:", len(rows), "rows", kinds,
-      "%.1f KB" % (os.path.getsize("search-index.json") / 1024))
 
 # ---- the check that stops this drifting again ---------------------------
 #      map.js declares how many there are. If this script finds a different
@@ -204,26 +208,64 @@ print("search-index.json:", len(rows), "rows", kinds,
 def declared(name):
     m = re.search(r"var " + name + r" = \[(.*?)\n  \];", mp, re.S)
     if not m:
-        return None
+        raise SystemExit("Could not read map.js declaration: " + name)
     # Exactly four spaces then a brace, which is a top level entry in the
     # array. A looser \s* also matches the nested step objects inside each
     # chain, and would count two chains as seven the moment this was used
     # for anything but SIMS and ENTRIES.
-    return len(re.findall(r"\n    \{", m.group(1)))
+    count = len(re.findall(r"\n    \{", m.group(1)))
+    if not count:
+        raise SystemExit("No entries found in map.js declaration: " + name)
+    return count
 
 want_entries = declared("ENTRIES")
 want_sims = declared("SIMS")
 found_sims = kinds.get("simulation", 0)
 
-bad = False
-if want_entries is not None and want_entries != entries:
-    print("MISMATCH: map.js declares %d notebook entries, notebook.html has %d"
-          % (want_entries, entries))
-    bad = True
-if want_sims is not None and want_sims != found_sims:
-    print("MISMATCH: map.js declares %d simulations, simulations.html has %d"
-          % (want_sims, found_sims))
-    bad = True
-if bad:
-    sys.exit(1)
+if want_entries != entries:
+    raise SystemExit("MISMATCH: map.js declares %d notebook entries, notebook.html has %d"
+                     % (want_entries, entries))
+if want_sims != found_sims:
+    raise SystemExit("MISMATCH: map.js declares %d simulations, simulations.html has %d"
+                     % (want_sims, found_sims))
+if declared("TOPICS") != kinds.get("research", 0):
+    raise SystemExit("MISMATCH: map.js topic declarations do not match the extracted research rows")
 print("counts agree: %d entries, %d simulations" % (entries, found_sims))
+
+
+class Anchors(HTMLParser):
+    def __init__(self, html):
+        super().__init__()
+        self.ids = set()
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        self.ids.update(value for name, value in attrs if name == "id")
+
+
+anchors = {}
+frames = set(re.findall(r"^  ([a-z-]+):\s*\{", read("frames.js"), re.M))
+for row in rows:
+    url = urlsplit(row["u"])
+    file = unquote(url.path)
+    path = Path(file)
+    if (url.scheme or url.netloc or path.is_absolute() or ".." in path.parts
+            or not path.is_file()):
+        raise SystemExit("Invalid search destination: " + row["u"])
+    if file == "instrument.html" and parse_qs(url.query).get("sim", [""])[0] not in frames:
+        raise SystemExit("Unknown instrument in search destination: " + row["u"])
+    if url.fragment and not (file == "research.html" and row["k"] == "research"):
+        if file not in anchors:
+            anchors[file] = Anchors(read(file)).ids
+        if unquote(url.fragment) not in anchors[file]:
+            raise SystemExit("Unknown fragment in search destination: " + row["u"])
+print("search destinations checked:", len(rows))
+
+index = Path("search-index.json")
+generated = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+if args.check:
+    if not index.is_file() or index.read_bytes() != generated:
+        raise SystemExit("search-index.json is out of date; run python build-search.py")
+else:
+    index.write_bytes(generated)
+print("search-index.json:", len(rows), "rows", kinds, "%.1f KB" % (len(generated) / 1024))

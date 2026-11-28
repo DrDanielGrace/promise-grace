@@ -2,26 +2,37 @@
 #
 # The legacy Pages builder failed seven times in a row on this repo, hanging
 # and being cancelled at about fifteen minutes each time, on commits that
-# build fine locally. This path uploads the folder as an artifact and deploys
-# it directly, so nothing tries to process the files on the way through.
+# build fine locally. This path validates and uploads the static site directly.
 name: Deploy to Pages
 
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 build-search.py --check
+
   deploy:
+    needs: check
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -30,8 +41,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Stage public files
+        run: |
+          site="$RUNNER_TEMP/promise-grace-site"
+          mkdir -p "$site"
+          git ls-files -z -- \
+            ':(top,glob)*.html' ':(top,glob)*.css' ':(top,glob)*.js' favicon.svg \
+            .nojekyll CNAME CREDITS.md search-index.json \
+            ':(glob)mission-planner-website/*.html' ':(glob)mission-planner-website/*.css' \
+            ':(glob)mission-planner-website/*.js' \
+            assets/astm-g173-am15g.csv assets/cv-page1.jpg assets/cv-page1.webp assets/promise-grace-research-cv.pdf \
+            ':(glob)assets/scans/*.jpg' ':(glob)assets/scans/*.webp' ':(glob)assets/sound/*.mp3' \
+            | xargs -0 cp --parents -t "$site"
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: ${{ runner.temp }}/promise-grace-site
       - id: deployment
         uses: actions/deploy-pages@v4
