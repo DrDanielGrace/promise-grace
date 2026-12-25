@@ -1,5 +1,7 @@
 # Promise Oluwatosin Grace — Chemistry & Materials Science Research Portfolio
 
+![OSS Club · Winter ’27](./oss-club-light.svg)
+
 A zero-dependency static site: a research notebook, seventeen interactive
 physics and materials-science simulations, a solar-materials learning log,
 and a downloadable CV.
